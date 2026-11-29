@@ -11,7 +11,9 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -23,6 +25,10 @@ import java.util.concurrent.TimeoutException;
  * Local process runner. This class is not an OS/container security sandbox:
  * network, filesystem write-path and memory restrictions require an isolated
  * process backend and are not enforceable by {@link ProcessBuilder}.
+ *
+ * <p>A command's process scope includes descendants observed while its root
+ * process is running. Descendants are reaped when the command completes, even
+ * when the root process exits successfully before those descendants.</p>
  */
 @ApplicationScoped
 public class DefaultExecutionSandbox implements ExecutionSandbox {
@@ -30,6 +36,7 @@ public class DefaultExecutionSandbox implements ExecutionSandbox {
     private static final int MAX_CAPTURE_BYTES_PER_STREAM = 1024 * 1024;
     private static final long DEFAULT_TIMEOUT_MILLIS = 30_000L;
     private static final long TERMINATION_GRACE_MILLIS = 250L;
+    private static final long PROCESS_TREE_POLL_MILLIS = 20L;
 
     @Override
     public Uni<ExecutionResult> execute(List<String> command, SandboxPolicy policy) {
@@ -42,6 +49,7 @@ public class DefaultExecutionSandbox implements ExecutionSandbox {
         CompletableFuture<String> stdoutFuture = null;
         CompletableFuture<String> stderrFuture = null;
         ExecutorService streamReaders = Executors.newFixedThreadPool(2);
+        Map<Long, ProcessHandle> observedDescendants = new LinkedHashMap<>();
         try {
             validate(command, policy);
 
@@ -61,9 +69,11 @@ public class DefaultExecutionSandbox implements ExecutionSandbox {
             stderrFuture = captureAsync(process.getErrorStream(), streamReaders);
 
             long timeoutMillis = timeoutMillis(policy);
-            boolean completed = process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS);
+            boolean completed = waitForRoot(process, timeoutMillis, observedDescendants);
+            // A command must not escape its process scope by daemonizing and exiting.
+            terminateDescendants(observedDescendants.values());
             if (!completed) {
-                terminateProcessTree(process);
+                terminateRoot(process, observedDescendants.values());
             }
 
             String stdout = getCaptured(stdoutFuture);
@@ -74,15 +84,11 @@ public class DefaultExecutionSandbox implements ExecutionSandbox {
             }
             return new ExecutionResult(process.exitValue(), stdout, stderr, false);
         } catch (InterruptedException e) {
-            if (process != null) {
-                forceTerminateProcessTree(process);
-            }
+            terminateProcessTree(process, observedDescendants.values());
             Thread.currentThread().interrupt();
             return new ExecutionResult(-1, "", "Process execution interrupted", false);
         } catch (Exception e) {
-            if (process != null) {
-                forceTerminateProcessTree(process);
-            }
+            terminateProcessTree(process, observedDescendants.values());
             String message = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             return new ExecutionResult(-1, "", message, false);
         } finally {
@@ -96,28 +102,79 @@ public class DefaultExecutionSandbox implements ExecutionSandbox {
     }
 
     /**
-     * Stops descendants before their parent so a timed-out command cannot leave
-     * background children running after the root process has exited.
+     * Polls while the root is alive and retains descendant handles. Once the root
+     * exits, ProcessHandle.descendants() may no longer expose orphaned children.
      */
-    private static void terminateProcessTree(Process process) throws InterruptedException {
-        List<ProcessHandle> descendants = process.toHandle().descendants().toList();
-        descendants.forEach(ProcessHandle::destroy);
-        process.destroy();
-
-        if (!process.waitFor(TERMINATION_GRACE_MILLIS, TimeUnit.MILLISECONDS)) {
-            forceTerminateProcessTree(process);
-            process.waitFor();
+    private static boolean waitForRoot(
+            Process process,
+            long timeoutMillis,
+            Map<Long, ProcessHandle> observedDescendants) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        while (process.isAlive()) {
+            collectDescendants(process, observedDescendants);
+            long remainingNanos = deadline - System.nanoTime();
+            if (remainingNanos <= 0) {
+                collectDescendants(process, observedDescendants);
+                return false;
+            }
+            long waitMillis = Math.max(1L, Math.min(PROCESS_TREE_POLL_MILLIS,
+                    TimeUnit.NANOSECONDS.toMillis(remainingNanos)));
+            if (process.waitFor(waitMillis, TimeUnit.MILLISECONDS)) {
+                break;
+            }
         }
-        // Refresh the snapshot because a child may have forked during the grace period.
-        process.toHandle().descendants().forEach(ProcessHandle::destroyForcibly);
-        descendants.forEach(handle -> {
-            if (handle.isAlive()) handle.destroyForcibly();
-        });
+        collectDescendants(process, observedDescendants);
+        return true;
     }
 
-    private static void forceTerminateProcessTree(Process process) {
-        process.toHandle().descendants().forEach(ProcessHandle::destroyForcibly);
-        process.destroyForcibly();
+    private static void collectDescendants(
+            Process process,
+            Map<Long, ProcessHandle> observedDescendants) {
+        if (process.isAlive()) {
+            process.toHandle().descendants()
+                    .forEach(handle -> observedDescendants.put(handle.pid(), handle));
+        }
+    }
+
+    private static void terminateDescendants(Iterable<ProcessHandle> descendants)
+            throws InterruptedException {
+        List<ProcessHandle> handles = toList(descendants);
+        handles.stream().filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroy);
+        waitForHandles(handles, TERMINATION_GRACE_MILLIS);
+        handles.stream().filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroyForcibly);
+    }
+
+    private static void terminateRoot(Process process, Iterable<ProcessHandle> descendants)
+            throws InterruptedException {
+        process.destroy();
+        if (!process.waitFor(TERMINATION_GRACE_MILLIS, TimeUnit.MILLISECONDS)) {
+            terminateProcessTree(process, descendants);
+            process.waitFor();
+        }
+    }
+
+    private static void terminateProcessTree(Process process, Iterable<ProcessHandle> descendants) {
+        List<ProcessHandle> handles = toList(descendants);
+        handles.stream().filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroyForcibly);
+        if (process != null && process.isAlive()) {
+            process.toHandle().descendants().forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
+        }
+    }
+
+    private static List<ProcessHandle> toList(Iterable<ProcessHandle> handles) {
+        java.util.ArrayList<ProcessHandle> result = new java.util.ArrayList<>();
+        handles.forEach(result::add);
+        return result;
+    }
+
+    private static void waitForHandles(List<ProcessHandle> handles, long timeoutMillis)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        while (handles.stream().anyMatch(ProcessHandle::isAlive)
+                && System.nanoTime() < deadline) {
+            Thread.sleep(10L);
+        }
     }
 
     private static void validate(List<String> command, SandboxPolicy policy) {
