@@ -18,6 +18,30 @@ class DefaultExecutionSandboxTest {
     Path workspace;
 
     @Test
+    void successfulRootExitStillTerminatesBackgroundDescendants() {
+        Path shell = Path.of("/bin/sh");
+        assumeTrue(Files.isExecutable(shell), "This process-tree test requires a POSIX shell");
+
+        SandboxPolicy policy = new SandboxPolicy(
+                workspace,
+                Duration.ofSeconds(3),
+                List.of(shell.toString()),
+                List.of(),
+                false,
+                128L * 1024 * 1024);
+
+        ExecutionResult result = new DefaultExecutionSandbox().execute(
+                List.of(shell.toString(), "-c", "sleep 30 & echo $!; sleep 0.2; exit 0"),
+                policy).await().indefinitely();
+
+        assertTrue(result.isSuccess(), "The root command itself should complete successfully");
+        assertFalse(result.stdoutSummary().isBlank(), "The child PID should be captured");
+
+        long childPid = Long.parseLong(result.stdoutSummary().trim().lines().findFirst().orElseThrow());
+        assertProcessEventuallyExits(childPid);
+    }
+
+    @Test
     void timeoutTerminatesDescendantProcesses() {
         Path shell = Path.of("/bin/sh");
         assumeTrue(Files.isExecutable(shell), "This process-tree test requires a POSIX shell");
@@ -38,8 +62,12 @@ class DefaultExecutionSandboxTest {
         assertFalse(result.stdoutSummary().isBlank(), "The child PID should be captured before timeout");
 
         long childPid = Long.parseLong(result.stdoutSummary().trim().lines().findFirst().orElseThrow());
+        assertProcessEventuallyExits(childPid);
+    }
+
+    private static void assertProcessEventuallyExits(long pid) {
         long deadline = System.nanoTime() + Duration.ofSeconds(2).toNanos();
-        while (ProcessHandle.of(childPid).map(ProcessHandle::isAlive).orElse(false)
+        while (ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)
                 && System.nanoTime() < deadline) {
             try {
                 Thread.sleep(25);
@@ -49,7 +77,7 @@ class DefaultExecutionSandboxTest {
             }
         }
 
-        assertFalse(ProcessHandle.of(childPid).map(ProcessHandle::isAlive).orElse(false),
-                "A timed-out command must not leave its background child running");
+        assertFalse(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false),
+                "A completed command must not leave its background child running");
     }
 }
