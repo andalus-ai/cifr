@@ -14,19 +14,26 @@ class VerificationIsolationProfileTest {
 
     @Test
     void everyRequiredControlMustBeEnforced() {
-        VerificationIsolationProfile complete = new VerificationIsolationProfile(
-                true, true, true, true, true,
-                true, true, true, true, true);
+        VerificationIsolationProfile complete = profileWithOnlyMissingControl(-1);
         assertTrue(complete.satisfiesStrictVerificationRequirements());
 
-        VerificationIsolationProfile missingNetworkIsolation = new VerificationIsolationProfile(
-                true, true, false, true, true,
-                true, true, true, true, true);
-        assertFalse(missingNetworkIsolation.satisfiesStrictVerificationRequirements());
+        for (int missingControl = 0; missingControl < 16; missingControl++) {
+            assertFalse(profileWithOnlyMissingControl(missingControl)
+                            .satisfiesStrictVerificationRequirements(),
+                    "Strict verification must reject missing control index " + missingControl);
+        }
+    }
 
-        VerificationIsolationProfile missingWorkspaceBoundary = new VerificationIsolationProfile(
-                true, false, true, true, true,
-                true, true, true, true, true);
-        assertFalse(missingWorkspaceBoundary.satisfiesStrictVerificationRequirements());
+    private static VerificationIsolationProfile profileWithOnlyMissingControl(int missing) {
+        boolean[] controls = new boolean[16];
+        java.util.Arrays.fill(controls, true);
+        if (missing >= 0) {
+            controls[missing] = false;
+        }
+        return new VerificationIsolationProfile(
+                controls[0], controls[1], controls[2], controls[3],
+                controls[4], controls[5], controls[6], controls[7],
+                controls[8], controls[9], controls[10], controls[11],
+                controls[12], controls[13], controls[14], controls[15]);
     }
 }
