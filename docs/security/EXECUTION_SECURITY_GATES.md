@@ -2,7 +2,7 @@
 
 **Status: fail-closed verification boundary; no production OS sandbox is claimed.**
 
-This document records the security contract that must hold until a real isolation backend is implemented and tested. An interface or declared capability is not proof that the operating system enforces the control.
+This document records the security contract that must hold until a real isolation backend is implemented and tested. The Cifr-owned adapter boundary and execution lifecycle are specified in [STRICT_VERIFICATION_BACKEND.md](../architecture/STRICT_VERIFICATION_BACKEND.md). An interface or declared capability is not proof that the operating system enforces the control.
 
 ## Current enforced boundary
 
@@ -10,7 +10,7 @@ This document records the security contract that must hold until a real isolatio
 - It accepts only a backend whose declared isolation profile satisfies every strict verification requirement. The profile includes dedicated execution identity, host-credential isolation, filesystem namespace, read-only base filesystem, workspace write boundary, disabled network, memory/CPU/process/disk limits, process-tree termination, environment allowlist, output limit, timeout, pinned runtime image and crash cleanup.
 - It refuses execution when no eligible backend exists or backend selection is ambiguous.
 - The ordinary process-backed verification provider is not an eligible isolated backend and must never be silently substituted.
-- Verification evidence must be bound to the exact task, workspace, workspace fingerprint, check, verifier and command; required checks must pass before task completion.
+- Verification evidence must be bound to the exact task, workspace, workspace fingerprint, check, verifier and command; required checks must pass before task completion. The disposable snapshot must be digest-bound to the requested workspace fingerprint before a container is created.
 
 These guarantees apply only when callers use the strict service. They do not make every process or tool execution in Cifr isolated.
 
@@ -60,4 +60,4 @@ A production backend is not eligible for strict verification until tests prove:
 
 ## Release gate
 
-Do not enable repository-controlled build scripts, tests, package lifecycle scripts or arbitrary shell commands in shared/remote execution until isolation and authorization are implemented, exercised in CI, and reviewed. The local process runner remains a convenience adapter, not a security boundary.
+Do not enable repository-controlled build scripts, tests, package lifecycle scripts or arbitrary shell commands in shared/remote execution until isolation and authorization are implemented, exercised in CI, and reviewed. The optional container provider must remain Cifr-owned and must not require an Andalus sandbox dependency. The local process runner remains a convenience adapter, not a security boundary.
