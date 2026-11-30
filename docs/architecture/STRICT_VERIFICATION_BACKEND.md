@@ -1,0 +1,104 @@
+# Strict verification backend architecture
+
+**Status: architecture and implementation contract; no container backend is production-ready yet.**
+
+This design keeps repository-controlled build scripts and tests behind Cifr's own strict verification boundary. It does not make Andalus, MCP, or a particular container vendor a required dependency of Cifr.
+
+## Ownership and module boundary
+
+- `cifr-core` owns the stable `IsolatedVerificationBackend`, request/result contracts, and strict isolation capability profile.
+- `cifr-engine` owns task policy, backend selection, workspace snapshot orchestration, evidence validation, and fail-closed behavior.
+- A future Cifr-owned optional module, `cifr-sandbox-docker`, owns Docker Engine integration and runtime-specific configuration. It must not be implemented inside an Andalus package or depend on an Andalus sandbox artifact.
+- `cifr-standalone` may opt into that provider through an explicit Maven profile. A default Cifr installation remains usable without Docker libraries or a Docker daemon.
+- The container transport/client is an implementation detail of the optional adapter. It must not leak into core request/result types.
+
+The provider must be registered through CDI only when the optional module is present. Absence of the provider is a normal supported state; strict verification then refuses repository-controlled execution.
+
+## Execution lifecycle
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Caller
+    participant Engine as IsolatedVerificationService
+    participant Snapshot as VerificationWorkspaceSnapshot
+    participant Backend as Cifr Docker Backend
+    participant Runtime as Container Runtime
+    participant Evidence as Evidence Validator
+
+    Caller->>Engine: execute(VerificationCheckRequest)
+    Engine->>Engine: select exactly one strict backend
+    alt no eligible or ambiguous backend
+        Engine-->>Caller: fail closed
+    else exactly one eligible backend
+        Engine->>Snapshot: create bounded, symlink-free copy
+        Snapshot-->>Engine: disposable snapshot
+        Engine->>Backend: execute(request, snapshot)
+        Backend->>Runtime: inspect daemon, image and capabilities
+        Runtime-->>Backend: verified runtime configuration
+        Backend->>Runtime: create isolated container
+        Runtime-->>Backend: container identity
+        Backend->>Runtime: execute command with bounded output
+        Runtime-->>Backend: exit status and output
+        Backend->>Runtime: stop/remove container
+        Backend->>Snapshot: cleanup staged workspace
+        Backend-->>Engine: execution result + provenance
+        Engine->>Evidence: bind evidence to request fingerprint
+        Evidence-->>Engine: validated result
+        Engine-->>Caller: result
+    end
+```
+
+Cleanup must run on success, failure, timeout and cancellation. The backend must also define a daemon-side orphan cleanup strategy for abrupt JVM/process termination. `--rm` or an equivalent auto-remove option alone is not proof that a still-running container is terminated when the Cifr process crashes.
+
+## Required runtime controls
+
+The backend may report a strict capability only after verifying that the runtime will enforce it for the specific container being created.
+
+| Capability | Required enforcement |
+|---|---|
+| Dedicated execution identity | Non-root, dedicated numeric UID/GID; no privileged mode |
+| Host credentials isolated | No host home, SSH agent, cloud credentials, Docker socket, or ambient secret mounts |
+| Filesystem namespace | Container filesystem namespace with no host mounts except the staged workspace and explicitly bounded temporary storage |
+| Read-only base filesystem | Read-only container root filesystem |
+| Workspace write boundary | Only the disposable staged workspace is writable; no live user workspace mount |
+| Network disabled | Runtime-level network isolation, not merely an empty environment |
+| Memory / CPU / process limits | Hard cgroup/runtime limits verified before start |
+| Disk limit | Enforced writable-layer and temporary-storage quota; unsupported storage drivers fail closed |
+| Process-tree termination | Runtime-level stop/kill of the complete container workload |
+| Environment allowlist | Construct environment from an explicit allowlist; never inherit the Cifr process environment |
+| Output limit | Bounded stdout/stderr capture while continuing to drain both streams |
+| Timeout | Monotonic deadline plus runtime-side container termination |
+| Pinned runtime image | Immutable image digest, not a mutable tag; verify image identity before launch |
+| Crash cleanup | Daemon-side lease/TTL or supervisor that removes orphaned containers after Cifr dies |
+
+A runtime that cannot enforce disk quotas or orphan cleanup must report those capabilities as false. The strict service will reject it. Do not weaken the strict profile to accommodate a runtime.
+
+## Workspace and evidence binding
+
+`VerificationWorkspaceSnapshot` already creates a disposable copy, excludes `.git`, rejects symbolic links and enforces file-count and byte limits. The container adapter must mount only that snapshot, never the live workspace.
+
+The current snapshot API does not itself return a content digest. Before enabling a real backend, the implementation must bind the staged snapshot to the request's `workspaceFingerprint` by computing or verifying a deterministic digest using a documented canonicalization policy. A mismatch must abort before container creation. Evidence must contain the exact task, workspace, fingerprint, check, verifier, command, exit status and execution interval.
+
+The backend must not claim a pass based only on a zero exit code if snapshot identity, image identity, runtime controls, or cleanup are uncertain.
+
+## Failure and cancellation semantics
+
+- Runtime unavailable, wrong daemon, missing image, mutable image tag, unsupported storage quota, or missing isolation feature: fail before executing repository code.
+- Container creation failure: remove any partially created container and return an error.
+- Timeout/cancellation: request graceful stop, force-kill after a short bounded grace period, verify termination, then remove the container and snapshot.
+- Output overflow: continue draining streams, terminate the workload, and report a resource-limit failure.
+- Evidence mismatch or missing provenance: reject the result; never convert it to success.
+- Cleanup failure: report an infrastructure/security failure and retain a correlated orphan identifier for operator cleanup. Do not report a successful verification.
+
+## Delivery gates
+
+1. Add the optional Cifr-owned Docker provider module and explicit runtime configuration.
+2. Implement runtime preflight and immutable image verification.
+3. Implement disposable snapshot digest binding.
+4. Implement container create/execute/stop/remove with bounded output and cancellation.
+5. Implement daemon-side orphan cleanup and prove it with a process-crash integration test.
+6. Add adversarial integration tests for filesystem, network, credentials, resource limits, symlink escapes, timeout, cancellation and cleanup.
+7. Enable the provider in a standalone deployment only after all 16 strict profile capabilities are demonstrated in CI.
+
+Until every gate passes, `IsolatedVerificationService` must remain fail-closed. The local `ProcessBuilder` runner remains a convenience adapter and is not a substitute.
