@@ -32,7 +32,7 @@ sequenceDiagram
         Engine-->>Caller: fail closed
     else exactly one eligible backend
         Engine->>Snapshot: create bounded, symlink-free copy
-        Snapshot-->>Engine: disposable snapshot
+        Snapshot-->>Engine: disposable snapshot + SHA-256 digest
         Engine->>Backend: execute(request, snapshot)
         Backend->>Runtime: inspect daemon, image and capabilities
         Runtime-->>Backend: verified runtime configuration
@@ -76,9 +76,9 @@ A runtime that cannot enforce disk quotas or orphan cleanup must report those ca
 
 ## Workspace and evidence binding
 
-`VerificationWorkspaceSnapshot` already creates a disposable copy, excludes `.git`, rejects symbolic links and enforces file-count and byte limits. The container adapter must mount only that snapshot, never the live workspace.
+`VerificationWorkspaceSnapshot` creates a disposable copy, excludes `.git`, rejects symbolic links and enforces file-count and byte limits. It now exposes a lowercase SHA-256 digest of the staged tree. Canonicalization is deterministic: entries are sorted by normalized relative path; each entry contributes its type and length-prefixed UTF-8 path; files additionally contribute their byte length and contents; empty directories are included; the root directory and `.git` metadata are excluded. The digest therefore identifies the bytes and paths actually staged, rather than relying on metadata from the live workspace.
 
-The current snapshot API does not itself return a content digest. Before enabling a real backend, the implementation must bind the staged snapshot to the request's `workspaceFingerprint` by computing or verifying a deterministic digest using a documented canonicalization policy. A mismatch must abort before container creation. Evidence must contain the exact task, workspace, fingerprint, check, verifier, command, exit status and execution interval.
+This is the first half of the binding contract, not completion of gate 3. The existing request's `workspaceFingerprint` semantics must still be traced and aligned with this digest before a backend can compare them. Until that mapping is implemented, the backend must not treat the request fingerprint as proof of staged content identity or create a container on that assumption. A mismatch must abort before container creation. Evidence must contain the exact task, workspace, fingerprint, check, verifier, command, exit status and execution interval.
 
 The backend must not claim a pass based only on a zero exit code if snapshot identity, image identity, runtime controls, or cleanup are uncertain.
 
@@ -95,7 +95,7 @@ The backend must not claim a pass based only on a zero exit code if snapshot ide
 
 1. Add the optional Cifr-owned Docker provider module and explicit runtime configuration.
 2. Implement runtime preflight and immutable image verification.
-3. Implement disposable snapshot digest binding.
+3. Complete disposable snapshot digest binding by reconciling the staged-tree SHA-256 with the canonical `workspaceFingerprint` contract and rejecting mismatches before container creation.
 4. Implement container create/execute/stop/remove with bounded output and cancellation.
 5. Implement daemon-side orphan cleanup and prove it with a process-crash integration test.
 6. Add adversarial integration tests for filesystem, network, credentials, resource limits, symlink escapes, timeout, cancellation and cleanup.
