@@ -51,6 +51,23 @@ public final class VerificationWorkspaceSnapshot implements AutoCloseable {
         return fingerprint;
     }
 
+    /**
+     * Fails closed unless the caller's expected workspace fingerprint is the
+     * SHA-256 digest of this exact staged tree.
+     *
+     * <p>The verification SPI's workspaceFingerprint is an execution identity,
+     * not the separate repository-index or inference-context fingerprint.</p>
+     */
+    public void requireFingerprint(String expectedFingerprint) {
+        ensureOpen();
+        if (expectedFingerprint == null || !expectedFingerprint.matches("[0-9a-fA-F]{64}")) {
+            throw new IllegalArgumentException("Expected workspace fingerprint must be a SHA-256 hex digest");
+        }
+        if (!fingerprint.equalsIgnoreCase(expectedFingerprint)) {
+            throw new IllegalStateException("Staged workspace fingerprint does not match the requested revision");
+        }
+    }
+
     public static VerificationWorkspaceSnapshot create(Path workspace, Limits limits) throws IOException {
         Objects.requireNonNull(workspace, "workspace");
         Objects.requireNonNull(limits, "limits");
