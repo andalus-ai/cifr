@@ -69,6 +69,24 @@ class VerificationWorkspaceSnapshotTest {
     }
 
     @Test
+    void acceptsOnlyTheExactStagedWorkspaceFingerprint() throws Exception {
+        Path workspace = Files.createDirectory(temporaryDirectory.resolve("workspace"));
+        Files.writeString(workspace.resolve("source.txt"), "content");
+
+        try (VerificationWorkspaceSnapshot snapshot = VerificationWorkspaceSnapshot.create(
+                workspace, new VerificationWorkspaceSnapshot.Limits(10, 1024))) {
+            assertDoesNotThrow(() -> snapshot.requireFingerprint(snapshot.fingerprint()));
+            assertDoesNotThrow(() -> snapshot.requireFingerprint(snapshot.fingerprint().toUpperCase()));
+            assertThrows(IllegalStateException.class,
+                    () -> snapshot.requireFingerprint("0".repeat(64)));
+            assertThrows(IllegalArgumentException.class,
+                    () -> snapshot.requireFingerprint("not-a-sha256"));
+            assertThrows(IllegalArgumentException.class,
+                    () -> snapshot.requireFingerprint(null));
+        }
+    }
+
+    @Test
     void fingerprintAccessorIsInvalidatedWhenSnapshotCloses() throws Exception {
         Path workspace = Files.createDirectory(temporaryDirectory.resolve("workspace"));
         Files.writeString(workspace.resolve("source.txt"), "content");
