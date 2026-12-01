@@ -1,13 +1,16 @@
 package tech.kayys.cifr.engine.loop;
 
 import jakarta.enterprise.context.ApplicationScoped;
-import tech.kayys.cifr.engine.action.ActionResultStatus;
 import tech.kayys.cifr.engine.contract.GoalContract;
-import tech.kayys.cifr.engine.contract.SuccessCriterion;
 import tech.kayys.cifr.engine.runtime.state.RuntimeState;
 
 /**
- * Default implementation of {@link CompletionEvaluator} evaluating GoalContract criteria against state.
+ * Fail-closed default completion evaluator.
+ *
+ * <p>The runtime currently has no criterion-specific evidence evaluators.
+ * Consequently this implementation never converts absence of a failure into
+ * proof of success. Install an evaluator that validates each mandatory
+ * criterion against typed, execution-bound evidence before allowing completion.</p>
  */
 @ApplicationScoped
 public class DefaultCompletionEvaluator implements CompletionEvaluator {
@@ -15,25 +18,25 @@ public class DefaultCompletionEvaluator implements CompletionEvaluator {
     @Override
     public CompletionResult evaluate(GoalContract contract, RuntimeState state) {
         if (contract == null) {
-            return CompletionResult.completed("No goal contract constraints specified");
+            return CompletionResult.notCompleted("A goal contract is required to evaluate completion.");
         }
 
         if (state == null) {
-            return CompletionResult.notCompleted("State is not initialized");
+            return CompletionResult.notCompleted("Runtime state is not initialized.");
         }
 
-        // Check if any mandatory criterion failed based on execution status
-        for (SuccessCriterion criterion : contract.successCriteria()) {
-            if (criterion.isMandatory()) {
-                boolean hasExecutionFailure = state.executions().values().stream()
-                    .anyMatch(exec -> exec.resultStatus().isPresent() &&
-                        exec.resultStatus().get() == ActionResultStatus.FAILED);
-                if (hasExecutionFailure) {
-                    return CompletionResult.notCompleted("Mandatory criterion not met: " + criterion.description());
-                }
-            }
+        if (contract.successCriteria().isEmpty()) {
+            return CompletionResult.notCompleted("Completion cannot be established: the goal contract has no success criteria.");
         }
 
-        return CompletionResult.completed("All contract criteria satisfied");
+        boolean hasMandatoryCriterion = contract.successCriteria().stream()
+                .anyMatch(criterion -> criterion.isMandatory());
+        if (!hasMandatoryCriterion) {
+            return CompletionResult.notCompleted("Completion cannot be established: the goal contract has no mandatory success criteria.");
+        }
+
+        return CompletionResult.notCompleted(
+                "Completion cannot be established: criterion-specific evidence evaluation is not configured. "
+                + "Mandatory criteria must be checked individually against execution-bound evidence.");
     }
 }
