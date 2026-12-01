@@ -30,6 +30,57 @@ class VerificationWorkspaceSnapshotTest {
     }
 
     @Test
+    void fingerprintIsStableForEquivalentStagedTreesAndIgnoresGitMetadata() throws Exception {
+        Path first = Files.createDirectory(temporaryDirectory.resolve("first"));
+        Path second = Files.createDirectory(temporaryDirectory.resolve("second"));
+        Files.createDirectories(first.resolve("empty"));
+        Files.createDirectories(second.resolve("empty"));
+        Files.writeString(first.resolve("source.txt"), "same content");
+        Files.writeString(second.resolve("source.txt"), "same content");
+        Files.createDirectory(first.resolve(".git"));
+        Files.writeString(first.resolve(".git/config"), "private one");
+        Files.createDirectory(second.resolve(".git"));
+        Files.writeString(second.resolve(".git/config"), "private two");
+
+        try (VerificationWorkspaceSnapshot firstSnapshot = VerificationWorkspaceSnapshot.create(
+                     first, new VerificationWorkspaceSnapshot.Limits(10, 1024));
+             VerificationWorkspaceSnapshot secondSnapshot = VerificationWorkspaceSnapshot.create(
+                     second, new VerificationWorkspaceSnapshot.Limits(10, 1024))) {
+            assertEquals(firstSnapshot.fingerprint(), secondSnapshot.fingerprint());
+            assertEquals(64, firstSnapshot.fingerprint().length());
+        }
+    }
+
+    @Test
+    void fingerprintChangesWhenStagedFileContentChanges() throws Exception {
+        Path workspace = Files.createDirectory(temporaryDirectory.resolve("workspace"));
+        Path source = Files.writeString(workspace.resolve("source.txt"), "before");
+        String before;
+        try (VerificationWorkspaceSnapshot snapshot = VerificationWorkspaceSnapshot.create(
+                workspace, new VerificationWorkspaceSnapshot.Limits(10, 1024))) {
+            before = snapshot.fingerprint();
+        }
+
+        Files.writeString(source, "after");
+        try (VerificationWorkspaceSnapshot snapshot = VerificationWorkspaceSnapshot.create(
+                workspace, new VerificationWorkspaceSnapshot.Limits(10, 1024))) {
+            assertNotEquals(before, snapshot.fingerprint());
+        }
+    }
+
+    @Test
+    void fingerprintAccessorIsInvalidatedWhenSnapshotCloses() throws Exception {
+        Path workspace = Files.createDirectory(temporaryDirectory.resolve("workspace"));
+        Files.writeString(workspace.resolve("source.txt"), "content");
+        VerificationWorkspaceSnapshot snapshot = VerificationWorkspaceSnapshot.create(
+                workspace, new VerificationWorkspaceSnapshot.Limits(10, 1024));
+
+        snapshot.close();
+
+        assertThrows(IllegalStateException.class, snapshot::fingerprint);
+    }
+
+    @Test
     void rejectsSymbolicLinksInsteadOfCopyingTheirTargets() throws Exception {
         Path workspace = Files.createDirectory(temporaryDirectory.resolve("workspace"));
         Path outside = Files.writeString(temporaryDirectory.resolve("outside.txt"), "outside");
