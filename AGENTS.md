@@ -72,6 +72,17 @@ Do not duplicate IDE-owned document or language-server state inside Cifr. Do not
 - Do not claim builds, tests, security isolation or production readiness without observed evidence.
 - Do not open a PR automatically; wait for explicit user approval.
 
+## Completion and evidence rules
+
+- Treat model/strategy responses as claims, never as proof that files changed or checks passed.
+- Use an explicit `UNVERIFIED` outcome until trusted mutation and verification evidence exists.
+- Never transition to successful completion because a handler ran, no exception was thrown, or no failure was reported.
+- Evaluate every mandatory goal criterion independently against typed, fresh, execution- and workspace-revision-bound evidence.
+- Missing evidence evaluators, missing criteria, missing runtime state, stale evidence, or ambiguous results must fail closed.
+- Bind verifier evidence to the exact workspace snapshot/revision and invalidate it after subsequent mutations.
+- Keep repair exhaustion, cancellation, and authorization denial as explicit non-success outcomes.
+- See docs/architecture/completion-and-verification-evidence.md for the completion sequence and evidence contract.
+
 ## Completion gate
 
 A feature is complete only when the intended Cifr user journey works with real adapters, domain authorization is demonstrated, tests pass, contracts and docs match the implementation, and remaining limitations are explicit. Otherwise label it foundation, partial or unverified.
