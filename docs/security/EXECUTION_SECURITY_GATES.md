@@ -7,7 +7,7 @@ This document records the security contract that must hold until a real isolatio
 ## Current enforced boundary
 
 - The strict verification entry point is IsolatedVerificationService.
-- It accepts only a backend whose declared isolation profile satisfies every strict verification requirement.
+- It accepts only a backend whose declared isolation profile satisfies every strict verification requirement. The profile includes dedicated execution identity, host-credential isolation, filesystem namespace, read-only base filesystem, workspace write boundary, disabled network, memory/CPU/process/disk limits, process-tree termination, environment allowlist, output limit, timeout, pinned runtime image and crash cleanup.
 - It refuses execution when no eligible backend exists or backend selection is ambiguous.
 - The ordinary process-backed verification provider is not an eligible isolated backend and must never be silently substituted.
 - Verification evidence must be bound to the exact task, workspace, workspace fingerprint, check, verifier and command; required checks must pass before task completion.
@@ -29,7 +29,7 @@ A backend must enforce all of the following at the OS/runtime boundary:
 9. Image/runtime provenance and a pinned, maintained execution image.
 10. Cleanup of temporary resources even after crashes or forced termination.
 
-A configuration field, Java-side preflight check, Docker CLI invocation, or backend self-reported profile is not independently sufficient evidence that these controls are effective. The implementation must validate runtime configuration and fail closed when a control cannot be established.
+The strict profile is a minimum capability declaration, not remote attestation. A configuration field, Java-side preflight check, Docker CLI invocation, or backend self-reported profile is not independently sufficient evidence that these controls are effective. Each capability must be backed by runtime configuration checks and adversarial integration tests; unsupported capabilities must be reported as false. The implementation must validate runtime configuration and fail closed when a control cannot be established.
 
 ## Authorization requirements
 
