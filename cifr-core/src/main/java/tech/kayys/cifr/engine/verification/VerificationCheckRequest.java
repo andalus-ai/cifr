@@ -25,7 +25,7 @@ public record VerificationCheckRequest(
     public VerificationCheckRequest {
         requireText(taskId, "taskId");
         requireText(workspaceId, "workspaceId");
-        requireText(workspaceFingerprint, "workspaceFingerprint");
+        requireSha256Fingerprint(workspaceFingerprint);
         requireText(checkId, "checkId");
         requireText(verifierId, "verifierId");
         command = command == null ? List.of() : List.copyOf(command);
@@ -39,6 +39,12 @@ public record VerificationCheckRequest(
         budget = budget == null ? ExecutionBudget.defaultBudget() : budget;
         if (budget.timeout() == null || budget.timeout().isZero() || budget.timeout().isNegative()) {
             throw new IllegalArgumentException("verification timeout must be positive");
+        }
+    }
+
+    private static void requireSha256Fingerprint(String value) {
+        if (value == null || !value.matches("[0-9a-fA-F]{64}")) {
+            throw new IllegalArgumentException("workspaceFingerprint must be a 64-character SHA-256 hex digest of the staged workspace");
         }
     }
 
