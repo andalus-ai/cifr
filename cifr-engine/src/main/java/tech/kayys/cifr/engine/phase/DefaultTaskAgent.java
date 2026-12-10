@@ -34,21 +34,21 @@ public class DefaultTaskAgent implements TaskAgent {
         StringBuilder prompt = new StringBuilder();
         prompt.append("Task: ").append(state.getTask().intent()).append("\n");
         prompt.append("Request: ").append(state.getTask().request()).append("\n\n");
-        
+
         if (state.getPlan() != null) {
             prompt.append("Plan:\n");
             for (String step : state.getPlan().steps()) {
                 prompt.append("- ").append(step).append("\n");
             }
         }
-        
+
         if (state.getIteration() > 1 && state.getVerification() != null && !state.getVerification().passed()) {
             prompt.append("\nPREVIOUS VERIFICATION FAILED. Please fix the following errors:\n");
             for (String diag : state.getVerification().diagnostics()) {
                 prompt.append(diag).append("\n");
             }
         }
-        
+
         List<MemoryFact> projectFacts = memoryService.getFactsForLayer(MemoryLayer.PROJECT);
         if (!projectFacts.isEmpty()) {
             prompt.append("\nPROJECT CONTEXT (Rules and Patterns):\n");
@@ -63,13 +63,13 @@ public class DefaultTaskAgent implements TaskAgent {
                 .build();
 
         ExecutionStrategy strategy = getStrategy("react");
-        
+
         return strategy.execute(request, context.executor(), context.tools())
                 .map(response -> new TaskExecutionResult(
-                    "COMPLETED",
+                    "UNVERIFIED",
                     response.content(),
                     List.of(),
-                    CompletionClaim.CHANGE_APPLIED
+                    CompletionClaim.UNVERIFIED
                 ));
     }
 
