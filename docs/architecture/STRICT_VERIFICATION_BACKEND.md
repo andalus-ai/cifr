@@ -51,6 +51,28 @@ sequenceDiagram
 
 Cleanup must run on success, failure, timeout and cancellation. The backend must also define a daemon-side orphan cleanup strategy for abrupt JVM/process termination. `--rm` or an equivalent auto-remove option alone is not proof that a still-running container is terminated when the Cifr process crashes.
 
+## Optional Docker adapter foundation
+
+The optional `cifr-sandbox-docker` module is activated only with the Maven profile
+`-Pdocker-verification`; it is not part of the default reactor. It currently
+contains validated configuration and runtime-preflight contracts only. It has
+no Docker client, no daemon transport, no CDI backend implementation, and
+cannot execute a verification command.
+
+The configuration rejects mutable image tags, non-digest image references,
+implicit or credential-bearing daemon endpoints, root execution identities,
+non-positive resource limits, inherited environment semantics, and omission
+of mandatory network/filesystem/privilege restrictions. The preflight result
+is a conservative gate: any unsupported capability or reported issue prevents
+backend construction. It is not evidence that a real daemon has been inspected;
+only a concrete runtime inspector may produce trustworthy results.
+
+The next implementation stage must add a Docker Engine adapter and adversarial
+integration tests, then prove the complete per-container policy. Until then,
+the module must not register an `IsolatedVerificationBackend` or advertise
+any strict isolation profile. The absence of a backend remains the expected,
+safe behavior.
+
 ## Required runtime controls
 
 The backend may report a strict capability only after verifying that the runtime will enforce it for the specific container being created.
