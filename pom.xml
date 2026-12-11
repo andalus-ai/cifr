@@ -79,6 +79,12 @@
             </properties>
         </profile>
         <profile>
+            <id>docker-verification</id>
+            <modules>
+                <module>cifr-sandbox-docker</module>
+            </modules>
+        </profile>
+        <profile>
             <id>andalus-integration</id>
             <modules>
                 <module>cifr-integrations/cifr-andalus-adapter</module>
