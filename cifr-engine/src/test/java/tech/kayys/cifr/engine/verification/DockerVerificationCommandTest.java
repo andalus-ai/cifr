@@ -46,6 +46,22 @@ class DockerVerificationCommandTest {
     }
 
     @Test
+    void createsNamedContainerWithoutAutoRemovalForManagedCleanup() throws Exception {
+        Path snapshot = Files.createDirectory(temporaryDirectory.resolve("managed-snapshot"));
+        var budget = new ExecutionBudget(Duration.ofSeconds(30), 4096, 256L * 1024 * 1024, 3);
+
+        List<String> args = DockerVerificationCommand.buildCreate(
+                new DockerVerificationCommand.Config("docker", IMAGE, 1, 1024, Set.of()),
+                snapshot, List.of("mvn", "test"), budget, Map.of(), "cifr-verification-test-1");
+
+        assertEquals("create", args.get(1));
+        assertTrue(args.contains("--name"));
+        assertTrue(args.contains("cifr-verification-test-1"));
+        assertFalse(args.contains("--rm"));
+        assertTrue(args.contains("--network=none"));
+    }
+
+    @Test
     void rejectsMutableImageTags() {
         assertThrows(IllegalArgumentException.class, () -> new DockerVerificationCommand.Config(
                 "docker", "registry.example.test/cifr/java:latest", 1, 1024, Set.of()));
