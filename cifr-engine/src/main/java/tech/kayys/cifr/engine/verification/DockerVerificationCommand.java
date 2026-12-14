@@ -13,30 +13,39 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Builds a defensive Docker CLI invocation for a disposable verification snapshot.
+ * Builds defensive Docker CLI invocations for disposable verification snapshots.
  *
- * <p>This is deliberately a command planner, not an isolated backend. A caller
- * must not advertise strict isolation based on this argument list alone: the
- * Docker daemon, host kernel, runtime configuration, mount semantics, cleanup,
- * cancellation, and resource enforcement still require runtime attestation.</p>
+ * <p>These commands are not proof of isolation. Runtime/daemon attestation,
+ * cancellation, cleanup and host policy must be validated separately.</p>
  */
 public final class DockerVerificationCommand {
-
-    private static final Pattern IMAGE_DIGEST =
-            Pattern.compile(".+@sha256:[0-9a-f]{64}");
-    private static final Pattern ENVIRONMENT_KEY =
-            Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+    private static final Pattern IMAGE_DIGEST = Pattern.compile(".+@sha256:[0-9a-f]{64}");
+    private static final Pattern ENVIRONMENT_KEY = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+    private static final Pattern CONTAINER_NAME = Pattern.compile("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}");
 
     private DockerVerificationCommand() {
     }
 
     public static List<String> build(
-            Config config,
-            Path snapshotRoot,
-            List<String> command,
-            ExecutionBudget budget,
-            Map<String, String> environment) {
+            Config config, Path snapshotRoot, List<String> command,
+            ExecutionBudget budget, Map<String, String> environment) {
+        return buildBase(config, snapshotRoot, command, budget, environment, "run", null);
+    }
 
+    /** Creates a named container so timeout/cancellation can remove it daemon-side. */
+    public static List<String> buildCreate(
+            Config config, Path snapshotRoot, List<String> command,
+            ExecutionBudget budget, Map<String, String> environment, String containerName) {
+        if (containerName == null || !CONTAINER_NAME.matcher(containerName).matches()) {
+            throw new IllegalArgumentException("Invalid Docker container name");
+        }
+        return buildBase(config, snapshotRoot, command, budget, environment, "create", containerName);
+    }
+
+    private static List<String> buildBase(
+            Config config, Path snapshotRoot, List<String> command,
+            ExecutionBudget budget, Map<String, String> environment,
+            String operation, String containerName) {
         Objects.requireNonNull(config, "config");
         Objects.requireNonNull(snapshotRoot, "snapshotRoot");
         Objects.requireNonNull(budget, "budget");
@@ -78,8 +87,13 @@ public final class DockerVerificationCommand {
 
         List<String> args = new ArrayList<>();
         args.add(config.dockerExecutable());
-        args.add("run");
-        args.add("--rm");
+        args.add(operation);
+        if ("run".equals(operation)) {
+            args.add("--rm");
+        } else {
+            args.add("--name");
+            args.add(containerName);
+        }
         args.add("--pull=never");
         args.add("--network=none");
         args.add("--read-only");
@@ -103,12 +117,8 @@ public final class DockerVerificationCommand {
     }
 
     public record Config(
-            String dockerExecutable,
-            String image,
-            double cpuLimit,
-            long tmpfsBytes,
-            Set<String> allowedEnvironment) {
-
+            String dockerExecutable, String image, double cpuLimit,
+            long tmpfsBytes, Set<String> allowedEnvironment) {
         public Config {
             if (dockerExecutable == null || dockerExecutable.isBlank()
                     || dockerExecutable.indexOf('\0') >= 0) {
