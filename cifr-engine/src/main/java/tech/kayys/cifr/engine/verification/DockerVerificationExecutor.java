@@ -47,7 +47,7 @@ public class DockerVerificationExecutor {
             return Uni.createFrom().failure(new IllegalArgumentException("executionId must not be blank"));
         }
         ActiveExecution state = new ActiveExecution("cifr-verification-" + UUID.randomUUID(),
-                executionId + "-docker-start");
+                executionId + "-docker-start", config.dockerExecutable());
         if (active.putIfAbsent(executionId, state) != null) {
             return Uni.createFrom().failure(
                     new IllegalStateException("Verification execution ID is already active"));
@@ -74,13 +74,13 @@ public class DockerVerificationExecutor {
                         return Uni.createFrom().item(cancelledResult());
                     }
                     ProcessSpec start = new ProcessSpec(
-                            List.of(config.dockerExecutable(), "start", "--attach", state.containerName),
+                            List.of(state.dockerExecutable, "start", "--attach", state.containerName),
                             null, Map.of(), budget, state.startProcessId);
                     return processRunner.execute(start);
                 });
 
         return operation
-                .eventually(() -> cleanup(config.dockerExecutable(), state.containerName)
+                .eventually(() -> cleanup(state.dockerExecutable, state.containerName)
                         .onItem().ignore().andContinueWithNull()
                         .onFailure().recoverWithNull())
                 .onItem().invoke(ignored -> active.remove(executionId, state))
@@ -93,14 +93,14 @@ public class DockerVerificationExecutor {
      * execute path performs a second cleanup after its create/start chain ends,
      * covering cancellation races while the container is being created.
      */
-    public Uni<Void> cancel(String executionId, String dockerExecutable) {
+    public Uni<Void> cancel(String executionId) {
         ActiveExecution state = active.get(executionId);
         if (state == null) {
             return Uni.createFrom().voidItem();
         }
         state.cancelled = true;
         return processRunner.cancel(state.startProcessId)
-                .chain(() -> cleanup(dockerExecutable, state.containerName)
+                .chain(() -> cleanup(state.dockerExecutable, state.containerName)
                         .onItem().ignore().andContinueWithNull()
                         .onFailure().recoverWithNull());
     }
@@ -120,11 +120,13 @@ public class DockerVerificationExecutor {
     private static final class ActiveExecution {
         private final String containerName;
         private final String startProcessId;
+        private final String dockerExecutable;
         private volatile boolean cancelled;
 
-        private ActiveExecution(String containerName, String startProcessId) {
+        private ActiveExecution(String containerName, String startProcessId, String dockerExecutable) {
             this.containerName = containerName;
             this.startProcessId = startProcessId;
+            this.dockerExecutable = dockerExecutable;
         }
     }
 }
